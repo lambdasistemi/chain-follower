@@ -159,13 +159,31 @@ rollbackTo col applyInverses targetKey =
                 | otherwise -> pure 0
 
 {- | Prune oldest rollback points when the known
-count exceeds @maxKeep@. Deletes from the front
-until at most @maxKeep@ entries remain. Returns
-the number of entries deleted.
+count exceeds @maxKeep@. Deletes the oldest points
+until at most @maxKeep@ remain. Returns the number
+of entries deleted.
 
 The caller must supply the current count (maintained
 in the 'Phase' continuation). This avoids scanning
 the column on every block.
+
+The walk starts from the newest point: it passes the
+newest @maxKeep@ points, then deletes older ones up
+to @count - maxKeep@, and stops at the last one it
+deletes. It never steps into keys older than those,
+which a store such as RocksDB keeps (deleted) until
+compaction, so the cost does not depend on how many
+points were deleted earlier.
+
+The count must be that of the points the cursor
+sees: the committed points of the column, with no
+point inserted earlier in the same transaction. With
+another count the points deleted are the ones just
+older than the newest @maxKeep@, at most
+@count - maxKeep@ of them. @maxKeep@ is expected to
+be non-negative; a negative value is taken as 0, so
+at most @count@ points are deleted and the walk
+stops at the last one.
 -}
 pruneExcess
     :: (Ord key, Monad m, GCompare t)
@@ -177,19 +195,29 @@ pruneExcess
     -- ^ Maximum entries to keep
     -> Transaction m cf t op Int
 pruneExcess col count maxKeep =
-    let excess = count - maxKeep
+    let keep = max 0 maxKeep
+        excess = count - keep
     in  if excess <= 0
             then pure 0
             else iterating col $ do
-                me <- firstEntry
-                ($ (me, 0 :: Int)) $
+                newest <- lastEntry
+                oldest <-
+                    ($ (newest, keep)) $
+                        fix $ \skip -> \case
+                            (Just _, left) | left > 0 -> do
+                                older <- prevEntry
+                                skip (older, left - 1)
+                            (me, _) -> pure me
+                ($ (oldest, 0 :: Int)) $
                     fix $ \go -> \case
                         (Nothing, n) -> pure n
-                        (_, n) | n >= excess -> pure n
                         (Just Entry{entryKey}, n) -> do
                             lift $ delete col entryKey
-                            next <- nextEntry
-                            go (next, n + 1)
+                            if n + 1 >= excess
+                                then pure (n + 1)
+                                else do
+                                    older <- prevEntry
+                                    go (older, n + 1)
 
 {- | Delete rollback points in a batch. Returns
 'True' if more entries remain (caller should
