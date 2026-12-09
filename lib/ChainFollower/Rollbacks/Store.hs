@@ -180,9 +180,10 @@ sees: the committed points of the column, with no
 point inserted earlier in the same transaction. With
 another count the points deleted are the ones just
 older than the newest @maxKeep@, at most
-@count - maxKeep@ of them. A negative @maxKeep@ is
-taken as 0, so at most @count@ points are deleted
-and the walk stops at the last one.
+@count - maxKeep@ of them. @maxKeep@ is expected to
+be non-negative; a negative value is taken as 0, so
+at most @count@ points are deleted and the walk
+stops at the last one.
 -}
 pruneExcess
     :: (Ord key, Monad m, GCompare t)
