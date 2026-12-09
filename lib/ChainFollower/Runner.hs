@@ -195,6 +195,13 @@ processBlock
     (InFollowing n following) = do
         result <- runTx $ do
             (inv, meta, next) <- follow following block
+            -- Prune before storing: the pruning cursor sees
+            -- only the committed points, which are @n@.
+            pruned <-
+                Rollbacks.pruneExcess
+                    rollbackCol
+                    n
+                    k
             Rollbacks.storeRollbackPoint
                 rollbackCol
                 slot
@@ -202,13 +209,7 @@ processBlock
                     { rpInverses = [inv]
                     , rpMeta = meta
                     }
-            let n' = n + 1
-            pruned <-
-                Rollbacks.pruneExcess
-                    rollbackCol
-                    n'
-                    (k + 1)
-            pure $ InFollowing (n' - pruned) next
+            pure $ InFollowing (n - pruned + 1) next
         traceWith tracer (BlockFollowed slot)
         pure result
 
